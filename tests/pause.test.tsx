@@ -437,10 +437,11 @@ describe('the pause button', () => {
   // The desktop app's own plan tool (live, 2026-11-25): its items are the task list there.
   test('the desktop app’s plan is read as the task list', { options: { language: 'de', taskProgress: 'on' } }, async ($, on) => {
     mock.store(on)
-    mock.clock(on, { now: 9_000_000 })
+    const clock = mock.clock(on, { now: 9_000_000 })
     disk(on)
     engine(on)
     on('tool.call', { tool: 'mcp__ccd_turn__update_plan' }, () => ({ result: 'ok', text: 'Plan updated.' }))
+    on('turn.complete', () => ({ text: '' }))
     const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
     await $.classic.SessionStart({ source: 'startup', session_id: 'p1' })
     await $.turn.start({ text: 'weiter', turnId: 't1' })
@@ -462,15 +463,51 @@ describe('the pause button', () => {
     await $.classic.Stop({ ...stop(undefined, 'p1'), background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: 'Wächter (~2 min)' }] })
     expect(await ui.find({ type: 'Text', text: /^▱▱▱▱▱ ~0 % · Wächter \(~2 min\)$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /1\/4 erledigt/ })).toBeDefined()
-    // The session done and waiting, nothing in flight: a plan left open says nothing about what goes on (live,
-    // 2026-11-25), so its row goes; a new turn brings it back.
-    await $.classic.Stop(stop(undefined, 'p1'))
+    // The turn ends: the desktop app closes its plan then, every item ticked (live, 2026-11-30), and so does the row,
+    // for ten seconds; a turn that a notice wakes does not bring the old plan back.
+    await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'Erledigt.' } as never)
+    expect(await ui.find({ type: 'Text', text: /4\/4 erledigt/ })).toBeDefined()
+    await clock.advance(11_000)
     expect(await ui.find({ type: 'Text', text: /erledigt/ })).toBeUndefined()
     await $.turn.start({ text: 'weiter', turnId: 't2' })
+    expect(await ui.find({ type: 'Text', text: /erledigt/ })).toBeUndefined()
+    // A plan of the new turn shows again; emptied by Claude, its row goes.
+    await $.tool.call({ tool: 'mcp__ccd_turn__update_plan', items } as never)
     expect(await ui.find({ type: 'Text', text: /1\/4 erledigt/ })).toBeDefined()
-    // The plan emptied by Claude: its row goes.
     await $.tool.call({ tool: 'mcp__ccd_turn__update_plan', items: [] } as never)
     expect(await ui.find({ type: 'Text', text: /erledigt/ })).toBeUndefined()
+    await ui.unmount()
+  })
+
+  // Live in the Traumfabrik (2026-11-30): a background subagent's notice that it ended came queued beside its own
+  // message, and the run stood in the row until the next stop. Its loop's end settles it.
+  test('a background subagent leaves the run row as its loop ends', { options: { language: 'de', taskProgress: 'on' } }, async ($, on) => {
+    mock.store(on)
+    mock.clock(on, { now: 9_000_000 })
+    disk(on)
+    engine(on)
+    let status = 'running'
+    // A call on $ is answered beneath as { value }.
+    on('agent.list', () => ({ value: [{ id: 'a1', description: 'R2 code review of S6', type: 'general-purpose', status }] }) as never)
+    on('turn.complete', () => ({ text: '' }))
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    await $.classic.SessionStart({ source: 'startup', session_id: 's6' })
+    await $.classic.Stop({
+      ...stop(undefined, 's6'),
+      background_tasks: [
+        { id: 'a1', type: 'subagent', status: 'running', description: 'R2 code review of S6' },
+        { id: 'b1', type: 'shell', status: 'running', description: 'Knob register test' },
+      ],
+    })
+    expect(await ui.find({ type: 'Text', text: /^⧗ R2 code review of S6 · seit < 1 min · \+1 weiterer Lauf$/ })).toBeDefined()
+    // Another subagent's loop, or a teammate's turn, ends: the run stays.
+    await $.turn.complete({ turnId: 'x1', agentId: 'a9', reason: 'answer', answer: 'Fertig.' } as never)
+    expect(await ui.find({ type: 'Text', text: /R2 code review of S6/ })).toBeDefined()
+    // Its own loop ends: the run goes, and the next in flight takes its place.
+    status = 'completed'
+    await $.turn.complete({ turnId: 'r2', agentId: 'a1', reason: 'answer', answer: 'Fertig.' } as never)
+    expect(await ui.find({ type: 'Text', text: /R2 code review of S6/ })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /^⧗ Knob register test · seit < 1 min$/ })).toBeDefined()
     await ui.unmount()
   })
 

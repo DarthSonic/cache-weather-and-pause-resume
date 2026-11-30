@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.12.5 — 2026-11-30
+
+- **Fixed: the task row kept the desktop app's plan open into the next turn.** The desktop app closes its plan as
+  the turn that holds it ends, every item ticked, also those Claude had not ticked; a turn that a notice woke then
+  showed the old plan at its last count (live: `3/6 erledigt` beside a plan shown all done). The row now closes it
+  too: `6/6 erledigt` for ten seconds, then it goes. A list of Claude's task tools stays as Claude keeps it.
+- **Fixed: a background subagent stayed in the run row after it ended** until the session next stopped. Its notice
+  that it ended can come along with the subagent's own message, not as a prompt of its own. The row now drops the
+  run as soon as the subagent's loop ends (`turn.complete`, its description as `$.agent.list()` keeps it), and the
+  next run in flight takes its place.
+
 ## 0.12.4 — 2026-11-28
 
 After the Anthropic directory's check of 0.12.3; the mod does what it did.

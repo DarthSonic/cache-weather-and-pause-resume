@@ -137,7 +137,7 @@ import {
 } from './shutdown'
 
 // Written at every load: which code a session runs, read off the state file on disk.
-const CODE_VERSION = '0.12.4'
+const CODE_VERSION = '0.12.5'
 
 const lastResponseAt = atom({ plugin: 'cache-weather-and-pause-resume', key: 'lastResponseAt' } as const, null)
 const ttl = atom({ plugin: 'cache-weather-and-pause-resume', key: 'ttl' } as const, null)
@@ -349,6 +349,19 @@ async function noteTasks($: EngineInterface, call: { tool: string } & Record<str
   if (!isAllDone && doneAt !== null) await update($, tasksDoneAt, () => null)
 }
 
+// The desktop app closes its plan as the turn that holds it ends, every item ticked (live, 2026-11-30: six shown done,
+// though Claude had ticked three; the next turn, woken by a notice, showed 3/6 on). The task row follows: done, for ten
+// seconds. A list of the task tools stays as Claude keeps it.
+async function closeDesktopPlan($: EngineInterface): Promise<void> {
+  const tasks = await read($, taskList)
+  if (tasks.length === 0 || !tasks.every(task => task.id.startsWith('plan-'))) return
+  if (tasks.every(task => task.status === 'completed')) return
+  const at = await $.clock.now()
+  await update($, taskList, list => list.map((task): TaskEntry => ({ ...task, status: 'completed' })))
+  await update($, tasksDoneAt, () => at)
+  $.clock.after(TASKS_DONE_SHOWN_MS + 500, () => void tick($).catch(() => undefined))
+}
+
 async function taskRowText($: EngineInterface, t: ReturnType<typeof strings>, at: number): Promise<string | null> {
   const tasks = await read($, taskList)
   if (tasks.length === 0) return null
@@ -513,7 +526,34 @@ function noteEndedRuns($: EngineInterface, text: string): Promise<void> {
 
 async function removeEndedRuns($: EngineInterface, text: string): Promise<void> {
   const ended = endedRuns(text)
-  if (ended.length === 0) return
+  if (ended.length > 0) await dropEndedRuns($, ended)
+}
+
+// A background subagent's loop ended (its turn.complete): its run goes now (live, 2026-11-30: its notice came queued
+// beside the subagent's own message that started the turn, and the run stood until the next stop). Its words are the
+// Agent call's description, as $.agent.list() keeps it by the loop's id.
+function noteAgentEnded($: EngineInterface, agentId: string): Promise<void> {
+  return oneAtATime(() => settleAgentRun($, agentId))
+}
+
+async function settleAgentRun($: EngineInterface, agentId: string): Promise<void> {
+  const runs = await read($, backgroundRuns)
+  if (runs.length === 0) return
+  let agents: { id: string; description: string; status: string; teammateId?: string }[] = []
+  try {
+    agents = await $.agent.list()
+  } catch {
+    return
+  }
+  const agent = agents.find(entry => entry.id === agentId)
+  // A teammate's turn ends and it waits for the next message: not an end.
+  if (agent === undefined || agent.teammateId !== undefined) return
+  const words = agent.description.trim()
+  if (words === '' || !runs.some(run => run === words || run.includes(words) || words.includes(run))) return
+  await dropEndedRuns($, [{ words, isDone: agent.status !== 'failed' && agent.status !== 'killed' }])
+}
+
+async function dropEndedRuns($: EngineInterface, ended: { words: string; isDone: boolean }[]): Promise<void> {
   const at = await $.clock.now()
   const runs = await read($, backgroundRuns)
   const seen = await read($, runsSeenAt)
@@ -2532,7 +2572,21 @@ export const register: Register = (on, options) => {
 
   on('turn.complete', async ($, e, next) => {
     const result = await next(e)
+    if (e.agentId !== undefined && isShowingTasks) {
+      try {
+        await noteAgentEnded($, e.agentId)
+      } catch {
+        // The run stays until its notice or the next stop.
+      }
+    }
     if (e.agentId === undefined) {
+      if (isShowingTasks) {
+        try {
+          await closeDesktopPlan($)
+        } catch {
+          // The plan stays as it was.
+        }
+      }
       await update($, turnRunning, () => false)
       await update($, isAwaitingPerson, () => false)
       await update($, isAwaitingApproval, () => false)
