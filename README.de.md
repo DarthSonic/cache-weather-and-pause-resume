@@ -507,8 +507,11 @@ Cache-Laufzeit, und ob das Modell wechselte), `classic.Notification` (eine Berec
 `turn.step` (Token-Zahlen, das genannte Modell, und wann eine Anfrage den Cache liest) und `session.measure` (Token-Zahlen und die
 Nutzungsfenster eines Abos), `turn.start`,
 `turn.complete`, `session.end` und `session.compact`, nach dem er die Zusammenfassung als Log-Zeilen schreibt, die das
-Modell nicht liest. Der Hook auf
-`ui.render` zeichnet die Leiste und die Sitzungsübersicht und stapelt die Leisten anderer Mods darunter; `ui.press`
+Modell nicht liest. Der Hook auf `turn.step` läuft bei jeder Anfrage eines Zuges, auch der eines Subagenten, und
+handelt nur bei denen der Hauptunterhaltung: Er merkt sich, wann die Anfrage hinausgeht, und liest dann die Token-Zahlen
+und das Modell der Antwort. Er ändert nichts an der Anfrage oder an Claudes Antwort, reicht die Antwort Stück für Stück
+weiter, wie sie eintrifft, fügt keinen Tool-Aufruf hinzu und ändert keinen und trifft keine Berechtigungsentscheidung.
+Der Hook auf `ui.render` zeichnet die Leiste und die Sitzungsübersicht und stapelt die Leisten anderer Mods darunter; `ui.press`
 öffnet die Übersicht, wenn du **Sitzungen** drückst.
 
 ## Zustandsdatei

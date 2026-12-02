@@ -480,7 +480,10 @@ background), `prompt.submit` (a background run's notice that it ended, by its te
 whether the model changed), `classic.Notification` (a permission prompt waits for you), `tool.call` otherwise (when a call of the
 conversation has run, and when a question to you is answered), `turn.step` (token counts, the model it names, and when a request reads
 the cache) and `session.measure` (token counts, and the usage windows of a subscription), `turn.start`, `turn.complete`, `session.end`, and `session.compact`,
-after which it logs the summary as lines the model does not read. The `ui.render` hook draws the
+after which it logs the summary as lines the model does not read. The `turn.step` hook runs on each request of a turn,
+a subagent's too, and acts only on those of the main conversation: it notes when the request goes out, then reads the
+response's token counts and model. It changes nothing in the request or in Claude's reply, passes the reply on piece by
+piece as it streams, adds no tool call and changes none, and takes no permission decision. The `ui.render` hook draws the
 band, the sessions overview and stacks the bands of other mods beneath it; `ui.press` opens the overview when you
 press **Sessions**.
 
