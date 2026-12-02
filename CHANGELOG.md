@@ -7,8 +7,8 @@
   1M; the band measured against the model's 1M and read the threshold once at the start, before Claude Code set that
   window (live: 364,490 tokens shown as `Kontext 35 %`, auto-compact at 97 %). The band now measures against the
   session's compaction window (its context breakdown's `rawMaxTokens`) and reads it and the threshold again at each
-  stop, so a window Claude Code raises later is followed too. Where Claude Code names no such window, the model's
-  stands as before.
+  stop, and within a long turn at most once a minute as Claude Code measures: a window set with `/autocompact 700k`,
+  or one Claude Code raises, is followed too. Where Claude Code names no such window, the model's stands as before.
 
 ## 0.12.5 — 2026-11-30
 

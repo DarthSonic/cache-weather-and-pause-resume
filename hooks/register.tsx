@@ -659,6 +659,12 @@ function usageOf(windows: readonly { kind: string; percentUsed: number; resetsAt
   }))
 }
 
+// The compaction window can change within a long turn (`/autocompact 700k`): read again as Claude Code measures, at
+// most once a minute, and never from within its own read.
+const THRESHOLD_REREAD_MS = 60_000
+let thresholdReadAt = 0
+let isReadingThreshold = false
+
 // The session's own auto-compact threshold (a local estimate, no API request); 83 % when it gives none. Both against
 // the window the session compacts at (0.12.6), which Claude Code sets once the first request enrolls the session and
 // may raise later: read again at each stop of the main loop, not only at the start.
@@ -669,7 +675,12 @@ async function refreshThreshold($: EngineInterface): Promise<void> {
     const b = usage.context.breakdown
     const window = compactWindowOf(b)
     await update($, compactWindow, () => window)
-    await update($, context, () => fillAgainst(usage.context, window))
+    // The tokens as last measured stand; only the window they are measured against changes here.
+    await update($, context, before =>
+      before === null || before.tokens === null
+        ? fillAgainst(usage.context, window)
+        : fillAgainst({ tokens: before.tokens, percent: before.percent, window: usage.context.window }, window),
+    )
     const percent = b?.isAutoCompactEnabled ? thresholdPercent(b.autoCompactThreshold, window ?? usage.context.window) : null
     if (percent !== null) found = { percent, isFallback: false }
   } catch {
@@ -2426,6 +2437,8 @@ export const register: Register = (on, options) => {
   lastRowWantsEstimate = false
   runsChain = Promise.resolve()
   isBandCollapsed = false
+  thresholdReadAt = 0
+  isReadingThreshold = false
   isCollapsedStatusShown = false
   lastCountedAt = 0
   handledRequestId = null
@@ -2535,6 +2548,18 @@ export const register: Register = (on, options) => {
       if (measuredWindow !== null) await update($, compactWindow, () => measuredWindow)
       const fill: ContextFill = fillAgainst(e.context, measuredWindow ?? (await read($, compactWindow)))
       await update($, context, () => fill)
+      const at = await $.clock.now().catch(() => null)
+      if (at !== null && !isReadingThreshold && at - thresholdReadAt >= THRESHOLD_REREAD_MS) {
+        thresholdReadAt = at
+        isReadingThreshold = true
+        try {
+          await refreshThreshold($)
+        } catch {
+          // The next measure tries again.
+        } finally {
+          isReadingThreshold = false
+        }
+      }
     }
     return result
   })

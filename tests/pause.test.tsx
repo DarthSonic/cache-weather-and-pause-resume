@@ -2113,12 +2113,13 @@ describe('keep-warm', () => {
   // once the first request enrolls it; `context.window` and `percent` are the model's 1M.
   test('the context is measured against the window the session compacts at, read again at each stop', DE, async ($, on) => {
     mock.store(on)
-    mock.clock(on, { now: START })
+    const clock = mock.clock(on, { now: START })
     disk(on)
     engine(on)
     on('session.measure', ($, e) => ({ changed: e.changed }))
     // Before the first request: the model's window; after it, the session's own.
     let isEnrolled = false
+    let window = 400_000
     on('session.usage', () => ({
       value: {
         startedAt: 0,
@@ -2127,7 +2128,7 @@ describe('keep-warm', () => {
           percent: 36,
           tokens: 364_490,
           breakdown: (isEnrolled
-            ? { isAutoCompactEnabled: true, autoCompactThreshold: 388_000, maxTokens: 400_000, rawMaxTokens: 400_000 }
+            ? { isAutoCompactEnabled: true, autoCompactThreshold: window * 0.92, maxTokens: window, rawMaxTokens: window }
             : { isAutoCompactEnabled: true, autoCompactThreshold: 970_000, maxTokens: 1_000_000, rawMaxTokens: 1_000_000 }) as never,
         },
         rateLimits: [],
@@ -2140,10 +2141,15 @@ describe('keep-warm', () => {
     // Enrolled: the next stop reads the window and the threshold again.
     isEnrolled = true
     await $.classic.Stop(stop(undefined, 'w4'))
-    expect(await ui.find({ type: 'Text', text: /Kontext 91 % · Auto-Compact bei 97 %/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /Kontext 91 % · Auto-Compact bei 92 %/ })).toBeDefined()
     // A reading between the stops counts against the same window.
     await $.session.measure({ context: { window: 1_000_000, tokens: 372_000, percent: 37 }, rateLimits: [], changed: ['context'] } as never)
-    expect(await ui.find({ type: 'Text', text: /Kontext 93 % · Auto-Compact bei 97 %/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /Kontext 93 % · Auto-Compact bei 92 %/ })).toBeDefined()
+    // `/autocompact 700k` within a long turn: a reading a minute later reads the window again, with no stop between.
+    window = 700_000
+    await clock.advance(61_000)
+    await $.session.measure({ context: { window: 1_000_000, tokens: 380_000, percent: 38 }, rateLimits: [], changed: ['context'] } as never)
+    expect(await ui.find({ type: 'Text', text: /Kontext 54 % · Auto-Compact bei 92 %/ })).toBeDefined()
     await ui.unmount()
   })
 
