@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.12.6 — 2026-12-02
+
+- **Fixed: the context against the window the session really compacts at.** Claude Code 2.1.334 gives a session a
+  compaction window of its own, by default 400,000 tokens in the desktop app and the CLI, also for a model that holds
+  1M; the band measured against the model's 1M and read the threshold once at the start, before Claude Code set that
+  window (live: 364,490 tokens shown as `Kontext 35 %`, auto-compact at 97 %). The band now measures against the
+  session's compaction window (its context breakdown's `rawMaxTokens`) and reads it and the threshold again at each
+  stop, so a window Claude Code raises later is followed too. Where Claude Code names no such window, the model's
+  stands as before.
+
 ## 0.12.5 — 2026-11-30
 
 - **Fixed: the task row kept the desktop app's plan open into the next turn.** The desktop app closes its plan as

@@ -49,6 +49,8 @@ import {
   terminalBar,
   terminalWeather,
   thresholdPercent,
+  fillAgainst,
+  compactWindowOf,
   ttlFromTranscript,
   turnsToCompact,
   weather,
@@ -137,13 +139,15 @@ import {
 } from './shutdown'
 
 // Written at every load: which code a session runs, read off the state file on disk.
-const CODE_VERSION = '0.12.5'
+const CODE_VERSION = '0.12.6'
 
 const lastResponseAt = atom({ plugin: 'cache-weather-and-pause-resume', key: 'lastResponseAt' } as const, null)
 const ttl = atom({ plugin: 'cache-weather-and-pause-resume', key: 'ttl' } as const, null)
 const lastHitRate = atom({ plugin: 'cache-weather-and-pause-resume', key: 'hitRate' } as const, null)
 const context = atom({ plugin: 'cache-weather-and-pause-resume', key: 'context' } as const, null)
 const threshold = atom({ plugin: 'cache-weather-and-pause-resume', key: 'threshold' } as const, null)
+// The window the session compacts at (0.12.6), from its context breakdown; null until one was read.
+const compactWindow = atom({ plugin: 'cache-weather-and-pause-resume', key: 'compactWindow' } as const, null)
 const now = atom({ plugin: 'cache-weather-and-pause-resume', key: 'now' } as const, 0)
 const transcriptPath = atom({ plugin: 'cache-weather-and-pause-resume', key: 'transcriptPath' } as const, null)
 const isCompacting = atom({ plugin: 'cache-weather-and-pause-resume', key: 'isCompacting' } as const, false)
@@ -641,7 +645,7 @@ async function currentLang($: EngineInterface): Promise<Lang> {
 
 async function refreshContext($: EngineInterface): Promise<void> {
   const { context: c, rateLimits } = await $.session.usage()
-  const fill: ContextFill = { percent: c.percent ?? null, tokens: c.tokens ?? null, window: c.window }
+  const fill: ContextFill = fillAgainst(c, await read($, compactWindow))
   await update($, context, () => fill)
   await update($, usageWindows, () => usageOf(rateLimits))
 }
@@ -655,16 +659,22 @@ function usageOf(windows: readonly { kind: string; percentUsed: number; resetsAt
   }))
 }
 
-// The session's own auto-compact threshold (a local estimate, no API request); 83 % when it gives none.
+// The session's own auto-compact threshold (a local estimate, no API request); 83 % when it gives none. Both against
+// the window the session compacts at (0.12.6), which Claude Code sets once the first request enrolls the session and
+// may raise later: read again at each stop of the main loop, not only at the start.
 async function refreshThreshold($: EngineInterface): Promise<void> {
   let found: Threshold = { percent: FALLBACK_THRESHOLD_PERCENT, isFallback: true }
   try {
     const usage = await $.session.usage({ breakdown: 'summary' })
     const b = usage.context.breakdown
-    const percent = b?.isAutoCompactEnabled ? thresholdPercent(b.autoCompactThreshold, usage.context.window) : null
+    const window = compactWindowOf(b)
+    await update($, compactWindow, () => window)
+    await update($, context, () => fillAgainst(usage.context, window))
+    const percent = b?.isAutoCompactEnabled ? thresholdPercent(b.autoCompactThreshold, window ?? usage.context.window) : null
     if (percent !== null) found = { percent, isFallback: false }
   } catch {
-    // No session bound yet: keep the fallback and try again after the next turn.
+    // No session bound yet: keep what was read (or the fallback) and try again at the next stop.
+    if ((await read($, threshold)) !== null) return
   }
   await update($, threshold, () => found)
 }
@@ -2521,11 +2531,9 @@ export const register: Register = (on, options) => {
     const result = await next(e)
     if (e.changed.includes('rateLimits')) await update($, usageWindows, () => usageOf(e.rateLimits))
     if (e.changed.includes('context')) {
-      const fill: ContextFill = {
-        percent: e.context.percent ?? null,
-        tokens: e.context.tokens ?? null,
-        window: e.context.window,
-      }
+      const measuredWindow = compactWindowOf(e.context.breakdown)
+      if (measuredWindow !== null) await update($, compactWindow, () => measuredWindow)
+      const fill: ContextFill = fillAgainst(e.context, measuredWindow ?? (await read($, compactWindow)))
       await update($, context, () => fill)
     }
     return result
@@ -2538,7 +2546,7 @@ export const register: Register = (on, options) => {
     try {
       await update($, transcriptPath, () => e.transcript_path)
       await detectFromTranscript($)
-      if ((await read($, threshold))?.isFallback !== false) await refreshThreshold($)
+      await refreshThreshold($)
     } catch {
       // The readings wait for the next stop; the pause below must not.
     }

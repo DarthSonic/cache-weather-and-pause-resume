@@ -145,6 +145,8 @@ declare module 'claude-code' {
       ttl: Ttl | null
       hitRate: number | null
       context: ContextFill | null
+      /** The window the session compacts at (0.12.6), from its context breakdown. */
+      compactWindow: number | null
       threshold: Threshold | null
       now: number
       transcriptPath: string | null

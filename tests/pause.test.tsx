@@ -2109,6 +2109,44 @@ describe('keep-warm', () => {
     await ui.unmount()
   })
 
+  // Live (2026-12-02, Claude Code 2.1.334): a session compacts at a window of its own, 400.000 tokens by default, set
+  // once the first request enrolls it; `context.window` and `percent` are the model's 1M.
+  test('the context is measured against the window the session compacts at, read again at each stop', DE, async ($, on) => {
+    mock.store(on)
+    mock.clock(on, { now: START })
+    disk(on)
+    engine(on)
+    on('session.measure', ($, e) => ({ changed: e.changed }))
+    // Before the first request: the model's window; after it, the session's own.
+    let isEnrolled = false
+    on('session.usage', () => ({
+      value: {
+        startedAt: 0,
+        context: {
+          window: 1_000_000,
+          percent: 36,
+          tokens: 364_490,
+          breakdown: (isEnrolled
+            ? { isAutoCompactEnabled: true, autoCompactThreshold: 388_000, maxTokens: 400_000, rawMaxTokens: 400_000 }
+            : { isAutoCompactEnabled: true, autoCompactThreshold: 970_000, maxTokens: 1_000_000, rawMaxTokens: 1_000_000 }) as never,
+        },
+        rateLimits: [],
+      },
+    }))
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+    await $.classic.SessionStart({ source: 'startup', session_id: 'w4' })
+    await $.classic.Stop(stop(undefined, 'w4'))
+    expect(await ui.find({ type: 'Text', text: /Kontext 36 % · Auto-Compact bei 97 %/ })).toBeDefined()
+    // Enrolled: the next stop reads the window and the threshold again.
+    isEnrolled = true
+    await $.classic.Stop(stop(undefined, 'w4'))
+    expect(await ui.find({ type: 'Text', text: /Kontext 91 % · Auto-Compact bei 97 %/ })).toBeDefined()
+    // A reading between the stops counts against the same window.
+    await $.session.measure({ context: { window: 1_000_000, tokens: 372_000, percent: 37 }, rateLimits: [], changed: ['context'] } as never)
+    expect(await ui.find({ type: 'Text', text: /Kontext 93 % · Auto-Compact bei 97 %/ })).toBeDefined()
+    await ui.unmount()
+  })
+
   test('the hour cache is refreshed five minutes before it lapses, and counts down afresh', SLOW, async ($, on) => {
     mock.store(on)
     const clock = mock.clock(on, { now: START })

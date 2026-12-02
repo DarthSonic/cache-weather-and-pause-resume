@@ -194,6 +194,28 @@ export function weather(contextPercent: number | null, thresholdPercent: number)
   return '⛈️'
 }
 
+/**
+ * The context as the band shows it, against the window the session compacts at (Claude Code 2.1.334: its own window,
+ * 400,000 tokens by default in the desktop app and the CLI, while `context.window` and `context.percent` are the model's
+ * window). Without a known compaction window, the session's own figures stand.
+ */
+export function fillAgainst(
+  measured: { tokens?: number | null; percent?: number | null; window: number },
+  compactWindow: number | null,
+): { percent: number | null; tokens: number | null; window: number } {
+  const tokens = measured.tokens ?? null
+  if (compactWindow === null || compactWindow <= 0 || tokens === null) {
+    return { percent: measured.percent ?? null, tokens, window: measured.window }
+  }
+  return { percent: Math.round((tokens / compactWindow) * 100), tokens, window: compactWindow }
+}
+
+/** The window the session compacts at, as its context breakdown says it; null where it says none. */
+export function compactWindowOf(breakdown: { rawMaxTokens?: number; maxTokens?: number } | undefined): number | null {
+  const window = breakdown?.rawMaxTokens ?? breakdown?.maxTokens
+  return typeof window === 'number' && window > 0 ? window : null
+}
+
 /** The threshold in percent of the window, or null when the session gives none. */
 export function thresholdPercent(autoCompactThreshold: number | undefined, window: number): number | null {
   if (!autoCompactThreshold || !window) return null
