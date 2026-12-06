@@ -1290,6 +1290,142 @@ describe('the shutdown button', () => {
   })
 })
 
+// The person's wish (2026-12-06): Compact says when a press would do nothing, and does nothing then.
+describe('the compact button', () => {
+  // What stands for Claude Code beneath a compaction: the figures it reads afterwards, and the summary's log lines.
+  function compactWorld(on: On): string[] {
+    const toasts: string[] = []
+    on('ui.toast', ($, e) => {
+      toasts.push(e.text)
+      return { value: undefined }
+    })
+    on('ui.log', () => ({ value: undefined }))
+    on('turn.complete', () => ({ text: '' }))
+    on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, percent: 5, tokens: 10_000 }, rateLimits: [] } }))
+    return toasts
+  }
+  const CONVERSATION = [{ role: 'user', text: 'Bau das Feature.', toolUses: [] }] as never
+  const SUMMARY = [{ role: 'user', text: 'Zusammenfassung: das Feature ist gebaut.', toolUses: [] }] as never
+  const COMPACTED = { messages: SUMMARY, tokensBefore: 100_000, tokensAfter: 10_000 }
+
+  test('after a compaction or /clear it reads „Compact ✓“ until a turn ran, and a press only says why', DE, async ($, on) => {
+    mock.store(on)
+    mock.clock(on, { now: 1_000_000 })
+    mock.session(on)
+    disk(on)
+    engine(on)
+    const toasts = compactWorld(on)
+    let compactions = 0
+    on('session.compact', () => {
+      compactions += 1
+      return COMPACTED
+    })
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Compact')
+    await $.session.compact({ trigger: 'manual', messages: CONVERSATION })
+    expect(compactions).toBe(1)
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Compact ✓')
+    expect((await ui.find({ key: 'compact' }))?.props.dimColor).toBe(true)
+    // A press now compacts nothing and says why.
+    await ui.press({ key: 'compact' })
+    expect(compactions).toBe(1)
+    expect(toasts.at(-1)).toBe('Compact bringt gerade nichts: Seit dem letzten Compact oder /clear ist noch kein Zug gelaufen')
+    // A turn of the main conversation ran, an interrupted one too: Compact has something to do again. A subagent's
+    // turn is no turn of the conversation.
+    await $.turn.complete({ turnId: 'a1', agentId: 'x1', reason: 'answer', answer: 'Fertig.' } as never)
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Compact ✓')
+    await $.turn.start({ text: 'weiter', turnId: 't1' })
+    await $.turn.complete({ turnId: 't1', reason: 'aborted', answer: '', isAborted: true } as never)
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Compact')
+    expect((await ui.find({ key: 'compact' }))?.props.dimColor).toBeUndefined()
+    // /clear leaves an empty conversation: nothing to compact either.
+    await $.classic.SessionStart({ source: 'clear', session_id: 's2' })
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Compact ✓')
+    await ui.unmount()
+  })
+
+  test('a typed /compact or auto-compact reads „Compact …“ while it runs; a skipped one leaves the button free', DE, async ($, on) => {
+    mock.store(on)
+    mock.clock(on, { now: 1_000_000 })
+    mock.session(on)
+    engine(on)
+    const toasts = compactWorld(on)
+    let release = (): void => undefined
+    let arrived = (): void => undefined
+    // Resolves once a compaction reached Claude Code beneath the mod, which marked it before.
+    const arriving = () =>
+      new Promise<void>(resolve => {
+        arrived = resolve
+      })
+    let isSkipped = false
+    on('session.compact', async () => {
+      arrived()
+      await new Promise<void>(resolve => {
+        release = resolve
+      })
+      return isSkipped ? { skip: 'Nicht genug Nachrichten' } : COMPACTED
+    })
+    const ui = await $.ui.mount({ ...BAND, surface: 'terminal' })
+    let reached = arriving()
+    const running = $.session.compact({ trigger: 'auto', messages: CONVERSATION })
+    await reached
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Compact …')
+    await ui.press({ key: 'compact' })
+    expect(toasts.at(-1)).toBe('Compact läuft gerade')
+    release()
+    await running
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Compact ✓')
+    // A turn ran; a compaction Claude Code skips leaves the button free.
+    await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'Fertig.' } as never)
+    isSkipped = true
+    reached = arriving()
+    const skipped = $.session.compact({ trigger: 'manual', messages: CONVERSATION })
+    await reached
+    release()
+    await skipped
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('Compact')
+    await ui.unmount()
+  })
+
+  test('in the desktop app a queued /compact reads „Compact eingereiht“ until it starts; one that never starts lets go', DE, async ($, on) => {
+    mock.store(on)
+    const clock = mock.clock(on, { now: 1_000_000 })
+    mock.session(on)
+    engine(on)
+    const toasts = compactWorld(on)
+    const commands: string[] = []
+    on('command.run', ($, e) => {
+      commands.push(e.command)
+      return {}
+    })
+    on('session.compact', () => COMPACTED)
+    const ui = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, isWorking: true } })
+    // Claude works: the press queues /compact once; a second press says so and queues nothing more.
+    await ui.press({ key: 'compact' })
+    await ui.press({ key: 'compact' })
+    expect(commands).toEqual(['compact'])
+    expect(toasts.at(-1)).toBe('/compact ist schon eingereiht und startet, sobald Claude fertig ist')
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('⇲ Compact eingereiht')
+    expect((await ui.find({ key: 'compact' }))?.props.dimColor).toBe(true)
+    // The turn ends and the queued /compact runs.
+    await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'Fertig.' } as never)
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('⇲ Compact eingereiht')
+    await $.session.compact({ trigger: 'manual', messages: CONVERSATION })
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('⇲ Compact ✓')
+    // A turn ran; the next queued /compact is taken out of the queue by the person: half a minute after the turn's
+    // end the mark goes.
+    await $.turn.complete({ turnId: 't2', reason: 'answer', answer: 'Fertig.' } as never)
+    await ui.press({ key: 'compact' })
+    expect(commands).toEqual(['compact', 'compact'])
+    await $.turn.complete({ turnId: 't3', reason: 'answer', answer: 'Fertig.' } as never)
+    await clock.advance(20_000)
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('⇲ Compact eingereiht')
+    await clock.advance(11_000)
+    expect((await ui.find({ key: 'compact' }))?.props.label).toBe('⇲ Compact')
+    await ui.unmount()
+  })
+})
+
 describe('the pause across a restart', () => {
   test('a pause is kept on disk under the session id, and „Weiter“ takes it off', DE, async ($, on) => {
     mock.store(on)

@@ -3,6 +3,7 @@ import type { ClassicResultOf, EngineInterface, Register, Timer } from 'claude-c
 
 import type {
   TaskEntry,
+  CompactPhase,
   ContextFill,
   KeepWarmNote,
   LiveSession,
@@ -139,7 +140,7 @@ import {
 } from './shutdown'
 
 // Written at every load: which code a session runs, read off the state file on disk.
-const CODE_VERSION = '0.12.6'
+const CODE_VERSION = '0.12.7'
 
 const lastResponseAt = atom({ plugin: 'cache-weather-and-pause-resume', key: 'lastResponseAt' } as const, null)
 const ttl = atom({ plugin: 'cache-weather-and-pause-resume', key: 'ttl' } as const, null)
@@ -150,7 +151,8 @@ const threshold = atom({ plugin: 'cache-weather-and-pause-resume', key: 'thresho
 const compactWindow = atom({ plugin: 'cache-weather-and-pause-resume', key: 'compactWindow' } as const, null)
 const now = atom({ plugin: 'cache-weather-and-pause-resume', key: 'now' } as const, 0)
 const transcriptPath = atom({ plugin: 'cache-weather-and-pause-resume', key: 'transcriptPath' } as const, null)
-const isCompacting = atom({ plugin: 'cache-weather-and-pause-resume', key: 'isCompacting' } as const, false)
+// The Compact button's state (0.12.7): a press does something only in 'idle'.
+const compactPhase = atom({ plugin: 'cache-weather-and-pause-resume', key: 'compactPhase' } as const, 'idle' as CompactPhase)
 const pausePhase = atom({ plugin: 'cache-weather-and-pause-resume', key: 'pausePhase' } as const, 'running')
 const pauseRequestedAt = atom({ plugin: 'cache-weather-and-pause-resume', key: 'pauseRequestedAt' } as const, null)
 const pausedAt = atom({ plugin: 'cache-weather-and-pause-resume', key: 'pausedAt' } as const, null)
@@ -664,6 +666,8 @@ function usageOf(windows: readonly { kind: string; percentUsed: number; resetsAt
 const THRESHOLD_REREAD_MS = 60_000
 let thresholdReadAt = 0
 let isReadingThreshold = false
+// The timer that drops a queued /compact's mark should it not start (0.12.7).
+let compactQueueTimer: Timer | null = null
 
 // The session's own auto-compact threshold (a local estimate, no API request); 83 % when it gives none. Both against
 // the window the session compacts at (0.12.6), which Claude Code sets once the first request enrolls the session and
@@ -743,14 +747,31 @@ async function detectFromTranscript($: EngineInterface): Promise<void> {
   }
 }
 
-async function queueCompact($: EngineInterface): Promise<void> {
+// A queued /compact runs once Claude is done (at once where nothing is in flight). The button reads 'queued' until
+// the compaction starts; should it not start within half a minute of that moment (the person took it out of the
+// queue), the mark goes (0.12.7).
+async function queueCompact($: EngineInterface, isWorking: boolean): Promise<void> {
   const t = strings(await currentLang($), shutdownMode)
+  await update($, compactPhase, () => 'queued')
   $.ui.toast(t.compactQueued)
   try {
     await $.command.run({ command: 'compact' })
   } catch (error) {
+    await update($, compactPhase, phase => (phase === 'queued' ? 'idle' : phase))
     $.ui.toast(t.compactQueueFailed(String(error)))
+    return
   }
+  if (!isWorking) expireCompactQueue($)
+}
+
+const COMPACT_QUEUE_GRACE_MS = 30_000
+
+function expireCompactQueue($: EngineInterface): void {
+  compactQueueTimer?.cancel()
+  compactQueueTimer = $.clock.after(COMPACT_QUEUE_GRACE_MS, () => {
+    compactQueueTimer = null
+    void update($, compactPhase, phase => (phase === 'queued' ? 'idle' : phase)).catch(() => undefined)
+  })
 }
 
 // ── What outlives a session ───────────────────────────────────────────────────────────────────────────────────────
@@ -2383,7 +2404,9 @@ async function pauseOnStop(
 }
 
 // The mod's part of the session start (classic.SessionStart), run alongside the hooks beneath.
-async function noteSessionStart($: EngineInterface, askAbove: number, startInput: { transcript_path: string; session_title?: string; session_id: string; seconds_since_last_response?: number; prompt_cache_likely_expired?: boolean }): Promise<void> {
+async function noteSessionStart($: EngineInterface, askAbove: number, startInput: { source?: string; transcript_path: string; session_title?: string; session_id: string; seconds_since_last_response?: number; prompt_cache_likely_expired?: boolean }): Promise<void> {
+  // After /clear Compact has nothing to do until a turn ran (0.12.7).
+  if (startInput.source === 'clear') await update($, compactPhase, () => 'fresh')
   await update($, transcriptPath, () => startInput.transcript_path)
   await noteSessionTitle($, startInput.session_title)
   // A resumed session carries its id here even where `$.session.id()` was not bound yet at session.start; after
@@ -2439,6 +2462,7 @@ export const register: Register = (on, options) => {
   isBandCollapsed = false
   thresholdReadAt = 0
   isReadingThreshold = false
+  compactQueueTimer = null
   isCollapsedStatusShown = false
   lastCountedAt = 0
   handledRequestId = null
@@ -2454,7 +2478,7 @@ export const register: Register = (on, options) => {
     const lang = await detectLang($, options.language)
     await update($, language, () => lang)
     await applyRememberedTtl($)
-    await update($, isCompacting, () => false)
+    await update($, compactPhase, () => 'idle')
     await update($, turnRunning, () => false)
     const id = await currentSessionId($)
     if (id !== null) {
@@ -2624,6 +2648,10 @@ export const register: Register = (on, options) => {
       await update($, isAwaitingPerson, () => false)
       await update($, isAwaitingApproval, () => false)
       await update($, workingSince, () => null)
+      // A turn ran, an interrupted one too: Compact has something to do again; a /compact queued during it starts now.
+      const phase = await read($, compactPhase)
+      if (phase === 'fresh') await update($, compactPhase, () => 'idle')
+      if (phase === 'queued') expireCompactQueue($)
       // The forecast's reading (0.10.0): how many tokens this turn added to the context.
       const used = (await read($, context))?.tokens ?? null
       if (used !== null) {
@@ -2883,7 +2911,17 @@ export const register: Register = (on, options) => {
   // After /compact or the button: the summary Claude goes on with, as log lines the model does not read.
   on('session.compact', async ($, e, next) => {
     const before = (await read($, context))?.tokens ?? undefined
-    const result = await next(e)
+    // The button reads the main conversation's compaction, whoever started it (0.12.7). A precompute installs nothing.
+    const isMain = e.agentId === undefined && e.trigger !== 'precompute'
+    if (isMain) await update($, compactPhase, () => 'running')
+    let result: Awaited<ReturnType<typeof next>>
+    try {
+      result = await next(e)
+    } catch (error) {
+      if (isMain) await update($, compactPhase, () => 'idle')
+      throw error
+    }
+    if (isMain) await update($, compactPhase, () => (result.skip === undefined ? 'fresh' : 'idle'))
     if (result.skip !== undefined) return result
     // The conversation is a new one now: the next request writes its cache, a refresh would read the old one, and the
     // band shows the cache expired from here on (0.10.3). (A precompute installs nothing yet, and a subagent's
@@ -2924,7 +2962,8 @@ export const register: Register = (on, options) => {
     const rate = await read($, lastHitRate)
     const fill = await read($, context)
     const limit = (await read($, threshold)) ?? { percent: FALLBACK_THRESHOLD_PERCENT, isFallback: true }
-    const compacting = await read($, isCompacting)
+    const compactNow = await read($, compactPhase)
+    const compacting = compactNow === 'running'
     const lang = await currentLang($)
     const t = strings(lang, shutdownMode)
 
@@ -3226,29 +3265,36 @@ export const register: Register = (on, options) => {
       await refreshSessionsView($)
     }
     const sessionsButton = iconButton({ key: 'sessions', words: t.sessions, icon: BUTTON_ICONS.sessions, onPress: onSessions })
+    // A press does something only while nothing compacts, nothing is queued and a turn ran since the last compaction
+    // or /clear (0.12.7); otherwise it says why.
     const onCompact = async () => {
-      if (await read($, isCompacting)) return
-      if (e.surface === 'desktop' || e.props.isWorking) {
-        await queueCompact($)
+      const pressPhase = await read($, compactPhase)
+      if (pressPhase !== 'idle') {
+        $.ui.toast(pressPhase === 'fresh' ? t.compactNothingYet : pressPhase === 'queued' ? t.compactAlreadyQueued : t.compactAlreadyRunning)
         return
       }
-      await update($, isCompacting, () => true)
+      if (e.surface === 'desktop' || e.props.isWorking) {
+        await queueCompact($, e.props.isWorking)
+        return
+      }
+      await update($, compactPhase, () => 'running')
       try {
         const result = await $.session.compact({})
         if (result.skip !== undefined) $.ui.toast(t.compactSkipped(result.skip))
+        await update($, compactPhase, latest => (latest === 'running' ? (result.skip === undefined ? 'fresh' : 'idle') : latest))
       } catch {
         // A turn started in between: queue it instead.
-        await queueCompact($)
-      } finally {
-        await update($, isCompacting, () => false)
+        await update($, compactPhase, () => 'idle')
+        await queueCompact($, true)
       }
     }
     const compact = iconButton({
       key: 'compact',
-      words: compacting ? t.compacting : t.compact,
+      words: compactNow === 'running' ? t.compacting : compactNow === 'queued' ? t.compactQueuedLabel : compactNow === 'fresh' ? t.compactFresh : t.compact,
       icon: BUTTON_ICONS.compact,
       onPress: onCompact,
-      variant: isStorm ? 'primary' : 'secondary',
+      variant: isStorm && compactNow === 'idle' ? 'primary' : 'secondary',
+      ...(compactNow === 'idle' ? {} : { dimColor: true }),
     })
 
     const ttlNote = life === null ? '' : life.source === 'remembered' ? ` (${life.minutes === 60 ? '1 h' : '5 m'}?)` : ''

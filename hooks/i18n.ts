@@ -59,6 +59,11 @@ export type Strings = {
   keepWarmRefreshes: (n: number) => string
   compact: string
   compacting: string
+  compactQueuedLabel: string
+  compactFresh: string
+  compactNothingYet: string
+  compactAlreadyQueued: string
+  compactAlreadyRunning: string
   pause: string
   resume: string
   pauseRequested: string
@@ -163,6 +168,11 @@ const DE: Omit<Strings, keyof ModeTexts> = {
   keepWarmRefreshes: n => `(${n}× aufgefrischt)`,
   compact: 'Compact',
   compacting: 'Compact …',
+  compactQueuedLabel: 'Compact eingereiht',
+  compactFresh: 'Compact ✓',
+  compactNothingYet: 'Compact bringt gerade nichts: Seit dem letzten Compact oder /clear ist noch kein Zug gelaufen',
+  compactAlreadyQueued: '/compact ist schon eingereiht und startet, sobald Claude fertig ist',
+  compactAlreadyRunning: 'Compact läuft gerade',
   pause: 'Pause',
   resume: 'Weiter',
   pauseRequested: 'Pause wird vorbereitet …',
@@ -252,6 +262,11 @@ const EN: Omit<Strings, keyof ModeTexts> = {
   keepWarmRefreshes: n => `(refreshed ${n}×)`,
   compact: 'Compact',
   compacting: 'Compact …',
+  compactQueuedLabel: 'Compact queued',
+  compactFresh: 'Compact ✓',
+  compactNothingYet: 'Compact would do nothing now: no turn has run since the last compaction or /clear',
+  compactAlreadyQueued: '/compact is already queued and starts once Claude is done',
+  compactAlreadyRunning: 'Compact is running',
   pause: 'Pause',
   resume: 'Resume',
   pauseRequested: 'Preparing the pause …',

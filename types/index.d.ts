@@ -14,6 +14,13 @@ export type ContextFill = { percent: number | null; tokens: number | null; windo
 /** The auto-compact threshold in percent of the window; `isFallback` when the session gave none. */
 export type Threshold = { percent: number; isFallback: boolean }
 
+/**
+ * The Compact button's state (0.12.7): `running` while the main conversation compacts, `queued` while a /compact the
+ * button queued waits, `fresh` from a compaction or /clear until the next turn of the main conversation ends. A press
+ * does something only in `idle`.
+ */
+export type CompactPhase = 'idle' | 'queued' | 'running' | 'fresh'
+
 /** Where the session stands: working, asked to pause and finishing up, or paused until „weitermachen“. */
 export type PausePhase = 'running' | 'pausing' | 'paused'
 
@@ -150,7 +157,7 @@ declare module 'claude-code' {
       threshold: Threshold | null
       now: number
       transcriptPath: string | null
-      isCompacting: boolean
+      compactPhase: CompactPhase
       pausePhase: PausePhase
       /** When the pause was asked for. */
       pauseRequestedAt: number | null

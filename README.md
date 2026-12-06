@@ -55,7 +55,7 @@ any words (“let's stop here for today”): once paused, Claude tells the band,
 | **Keep-warm** | A checkbox, “☐ / ☑ Keep cache warm” in the desktop app, `[ ]` / `[✓] Keep-warm` in a terminal, checked by default: refreshes the cache shortly before it runs out (below). “(refreshed 2×)”, `↻2` in a terminal, counts the refreshes since the last request; why keep-warm waits, when it does, stands in the status row. |
 | **Weather** | ☀️ up to half the auto-compact threshold, 🌧️ up to 80 % of it, ⛈️ above. In a terminal ☼ (yellow), ≋ (light blue) and ↯ (red). |
 | **Context** | Context fill in percent and the auto-compact threshold (`Context 5 % · auto-compact at 97 %` in the desktop app, `Ctx 5 % / 97 %` in a terminal; “about 83 %”, `83 %*` in a terminal: the fallback, when the session reports none). |
-| **Compact** | Same as `/compact`; highlighted during ⛈️. In the desktop app, or while Claude is working, `/compact` is queued. |
+| **Compact** | Same as `/compact`; highlighted during ⛈️. In the desktop app, or while Claude is working, `/compact` is queued. Dimmed while it would do nothing, and a press then only says why: `Compact …` while the conversation compacts (the button's, a typed `/compact`, auto-compact), `Compact queued` until the queued `/compact` starts, `Compact ✓` after a compaction or `/clear` until a turn has run. |
 | **Sessions** | Opens a pane with every session on the computer that runs the mod (below). |
 | **Pause / Resume** | Asks Claude to pause the session, and carries on (below). |
 | **Shutdown** | Pauses like **Pause**, the other sessions with it, then shuts the computer down after a 5-minute countdown (below). Dimmed where the computer cannot be shut down unattended; a press says what is missing. |

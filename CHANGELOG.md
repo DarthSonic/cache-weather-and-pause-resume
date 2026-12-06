@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.12.7 — 2026-12-06
+
+- **The Compact button says when a press would do nothing, and does nothing then.** While the main conversation
+  compacts, whether by the button, a typed `/compact` or auto-compact, it reads `Compact …`; while a `/compact` it
+  queued waits, `Compact eingereiht` (`Compact queued`), and a second press no longer queues a second one; after a
+  compaction or `/clear`, `Compact ✓` until a turn of the conversation has run, an interrupted one too. The button is
+  dimmed then, and a press only says why. A queued `/compact` that does not start within half a minute of the turn's
+  end (taken out of the queue) lets the button go.
+
 ## 0.12.6 — 2026-12-02
 
 - **Fixed: the context against the window the session really compacts at.** Claude Code 2.1.334 gives a session a
